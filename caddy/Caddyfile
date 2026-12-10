@@ -1,4 +1,4 @@
-# HTTPS front door for any hostname (recipe-monster.local, localhost, LAN IP).
+# HTTPS front door for any hostname (recipe-monster.local, localhost, LAN IP, Tailscale Serve).
 # Certificates come from `make certs` (mkcert); see README.md.
 # No `encode`: compression buffers server-sent events until the next write.
 # HTTP/3 is off because only TCP is published.
