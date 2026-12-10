@@ -11,6 +11,7 @@ import { seedDemo } from '../server/seed-demo.js';
 import { lanUrls, isCrossSite } from '../server/index.js';
 import { downloadCover, findCover, isLocalCover, removeLocalCover } from '../server/covers.js';
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -750,4 +751,74 @@ test('search can be limited to one meal slot (manual picking uses the same rules
   assert.ok(puds.length > 0 && puds.every((r) => r.course === 'dessert'));
   const mainSearch = s.search({ q: 'pudding', meal: 'dinner', limit: 1000 });
   assert.ok(mainSearch.every((r) => r.course === 'main'));
+});
+
+const publicUrlsScript = path.resolve('scripts/public-urls.sh');
+
+function runPublicUrls({ tailscale, lan = { en0: '192.168.1.20' }, env = {} } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'public-urls-'));
+  try {
+    const stub = (name, body) => fs.writeFileSync(path.join(dir, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
+    stub('ipconfig', `case "$2" in en0) ${lan.en0 ? `echo ${lan.en0}; exit 0` : 'exit 1'};; en1) ${lan.en1 ? `echo ${lan.en1}; exit 0` : 'exit 1'};; esac; exit 1`);
+    if (tailscale !== undefined) stub('tailscale', tailscale);
+    return execFileSync(publicUrlsScript, {
+      env: { PATH: `${dir}:/usr/bin:/bin`, ...env },
+      encoding: 'utf8',
+    }).trim();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const serveJson = (...ports) =>
+  JSON.stringify({
+    TCP: Object.fromEntries(ports.map((p) => [p, { HTTPS: true }])),
+    Web: Object.fromEntries(ports.map((p) => [`mac.tail1234.ts.net:${p}`, { Handlers: { '/': { Proxy: 'https+insecure://localhost:8443' } } }])),
+  });
+const stubServe = (json) => `echo '${json}'`;
+
+test('public-urls lists Tailscale first, then LAN IP, then host', () => {
+  const out = runPublicUrls({ tailscale: stubServe(serveJson(8444)), env: { HTTPS_PORT: '8443' } });
+  assert.equal(out, 'https://mac.tail1234.ts.net:8444,https://192.168.1.20:8443,https://recipe-monster.local:8443');
+});
+
+test('public-urls skips Tailscale when nothing is served', () => {
+  assert.equal(runPublicUrls({ tailscale: stubServe('{}') }), 'https://192.168.1.20,https://recipe-monster.local');
+});
+
+test('public-urls ignores a failing tailscale and still exits 0', () => {
+  assert.equal(runPublicUrls({ tailscale: 'echo boom >&2; exit 1' }), 'https://192.168.1.20,https://recipe-monster.local');
+});
+
+test('public-urls copes with tailscale not being installed', () => {
+  assert.equal(runPublicUrls(), 'https://192.168.1.20,https://recipe-monster.local');
+});
+
+test('public-urls omits the LAN entry when no IP is found and falls back to en1', () => {
+  assert.equal(runPublicUrls({ lan: {}, env: { HOST: 'x.local' } }), 'https://x.local');
+  assert.equal(runPublicUrls({ lan: { en1: '10.0.0.5' } }), 'https://10.0.0.5,https://recipe-monster.local');
+});
+
+test('public-urls adds no port suffix without HTTPS_PORT', () => {
+  const out = runPublicUrls({ tailscale: stubServe(serveJson(8444)) });
+  assert.equal(out, 'https://mac.tail1234.ts.net:8444,https://192.168.1.20,https://recipe-monster.local');
+});
+
+test('public-urls ignores Serve on other ports and honours TAILSCALE_PORT', () => {
+  const tailscale = stubServe(serveJson(443, 18444));
+  assert.equal(runPublicUrls({ tailscale }), 'https://192.168.1.20,https://recipe-monster.local');
+  assert.equal(
+    runPublicUrls({ tailscale, env: { TAILSCALE_PORT: '443' } }),
+    'https://mac.tail1234.ts.net:443,https://192.168.1.20,https://recipe-monster.local',
+  );
+});
+
+test('make targets expand the Tailscale and PUBLIC_URL commands', () => {
+  const dry = (args) => execFileSync('make', ['-n', ...args], { encoding: 'utf8', env: { ...process.env, HTTPS_PORT: '' } });
+  assert.match(dry(['tailscale']), /tailscale serve --bg --https=8444 https\+insecure:\/\/localhost:443/);
+  assert.match(dry(['tailscale', 'HTTPS_PORT=8443']), /--https=8444 https\+insecure:\/\/localhost:8443/);
+  assert.match(dry(['tailscale-off']), /tailscale serve --https=8444 off/);
+  assert.doesNotMatch(dry(['tailscale-off']), /reset/);
+  assert.match(dry(['up']), /scripts\/public-urls\.sh/);
+  assert.match(dry(['up', 'HTTPS_PORT=8443']), /HTTPS_PORT=8443/);
 });

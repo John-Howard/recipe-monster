@@ -27,7 +27,7 @@ Covers are downloaded into `data/covers/` whenever one can be found: from the IS
 
 **Phone says "network connection lost" or can't connect?**
 - Make sure the computer running Recipe Monster isn't asleep. Set it to stay awake while plugged in, at least while you're scanning.
-- Phone and computer must be on the same Wi-Fi. Turn off mobile data / "Wi-Fi Assist" if the phone keeps switching away, and avoid guest networks, which often block devices from seeing each other.
+- Phone and computer must be on the same Wi-Fi (or both on your tailnet: see the Tailscale section below). Turn off mobile data / "Wi-Fi Assist" if the phone keeps switching away, and avoid guest networks, which often block devices from seeing each other.
 - If the page won't load at all, the computer's firewall may be blocking port 3000. Allow Node.js through it (on Windows, choose "Private networks" when asked).
 - The app retries dropped requests by itself, and AI page reads carry on even if the phone sleeps or loses Wi-Fi mid-read. Any page that still fails shows a **Retry** button.
 
@@ -87,7 +87,7 @@ make certs
 make up
 ```
 
-Open https://recipe-monster.local on the Mac. Your library lives in `./data`; `ANTHROPIC_API_KEY` and `RECIPE_MONSTER_MODEL` are read from the environment or a `.env` file. `make help` lists the other targets (`down`, `logs`, `test`, `check`).
+Open https://recipe-monster.local on the Mac. Your library lives in `./data`; `ANTHROPIC_API_KEY` and `RECIPE_MONSTER_MODEL` are read from the environment or a `.env` file. `make help` lists the other targets (`down`, `logs`, `test`, `check`, `tailscale`, `tailscale-off`).
 
 `GOOGLE_BOOKS_API_KEY` is optional and avoids 429 quota errors on the Google Books ISBN fallback (create a key in Google Cloud Console with the Books API enabled).
 
@@ -102,6 +102,18 @@ If the Mac's LAN IP changes, re-run `make certs` and `make up`.
 Outside Docker, set `TLS_CERT` and `TLS_KEY` (file paths) to serve HTTPS, and `PUBLIC_URL` (comma-separated base URLs) to override the addresses shown for phones.
 
 Set `LOG_REQUESTS=1` to log every request (method, path, status, client address, user agent); when Node serves TLS itself, handshake failures are always logged.
+
+## Using it over Tailscale
+
+[Tailscale Serve](https://tailscale.com/kb/1242/tailscale-serve) gives the phone an HTTPS address with a trusted certificate, so it works away from your home Wi-Fi and needs no mkcert profile on the phone.
+
+1. In the Tailscale admin console, enable **MagicDNS** and **HTTPS Certificates**.
+2. Run `make tailscale`, then `make up`. If you use `HTTPS_PORT`, pass it to both (`HTTPS_PORT=8443 make tailscale`, `HTTPS_PORT=8443 make up`); otherwise Serve forwards to whatever app holds port 443.
+3. Open `https://<machine>.<tailnet>.ts.net:8444`. `make up` puts this address first, so the **📱 Scan** QR code points at it.
+
+The phone needs Tailscale connected and the Mac must be awake. There's no login, so anyone your tailnet access rules allow can open and edit the library: use Serve, never Funnel. The machine's Tailscale name appears in public certificate transparency logs.
+
+To undo, run `make tailscale-off` and then `make up`.
 
 ## Project layout
 
